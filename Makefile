@@ -1,5 +1,5 @@
 CC      := gcc
-CFLAGS  := -std=c11 -Wall -Wextra -Iinclude -MMD -MP
+CFLAGS  := -std=c11 -Werror -Wall -Wextra -Iinclude -MMD -MP
 
 # Use pkg-config so include/lib paths aren't hardcoded.
 PKGS    := libmosquitto libcjson
