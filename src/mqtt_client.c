@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 200809L
 #include <fcntl.h>
 #include <mosquitto/broker_plugin.h>
 #include <mosquitto/defs.h>
@@ -17,14 +18,35 @@
 #include "../include/telemetry.h"
 #include "../include/handler.h"
 #include "../include/log.h" 
+#include <signal.h>
 
 #define MAX_ALERTS 3
 static struct mosquitto *g_mosq = NULL;
+static volatile sig_atomic_t g_running = 1;
 
 void on_connect(struct mosquitto *mosq, void *obj, int rc);
 void on_message(struct mosquitto *mosq, void *obj, const struct mosquitto_message *msg);
 int on_alert(const cJSON *payload, char device_id[32]);
+void on_disconnect(struct mosquitto *mosq, void *obj, int rc);
+static void on_signal(int signo);
+static int install_signal_handlers(void);
 int mqtt_client(const char *host, int port);
+
+static void on_signal(int signo) {
+    (void)signo;
+    g_running = 0;
+}
+
+static int install_signal_handlers(void) {
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_handler = on_signal;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0;                 // see note below
+    if (sigaction(SIGINT,  &sa, NULL) == -1) return -1;
+    if (sigaction(SIGTERM, &sa, NULL) == -1) return -1;
+    return 0;
+}
 
 void on_connect(struct mosquitto *mosq, void *obj, int rc) {
     (void)obj; //Obj doesn't get used so it is voided
@@ -32,6 +54,7 @@ void on_connect(struct mosquitto *mosq, void *obj, int rc) {
         fprintf(stderr, "Connect failed: %s\n", mosquitto_connack_string(rc));
         return;
     }
+    log_msg("Connected to the broker. Press Ctrl+C to quit.\n");
     int sub_rc = mosquitto_subscribe(mosq, NULL, "iot/devices/+/telemetry", 0);
     if (sub_rc != MOSQ_ERR_SUCCESS) {
         fprintf(stderr, "Subscribe failed: %s\n", mosquitto_strerror(sub_rc));
@@ -88,6 +111,17 @@ int on_alert(const cJSON *json_payload, char device_id[32]) {
     return 0;
 }
 
+void on_disconnect(struct mosquitto *mosq, void *obj, int rc) {
+    (void)mosq;
+    (void)obj;
+    if (rc == 0) {
+        log_msg("Disconnected from broker (clean shutdown)\n");
+    } else {
+        log_msg("Unexpected disconnect: %s; reconnecting...\n",
+                mosquitto_strerror(rc));
+    }
+}
+
 int mqtt_client(const char *host, int port) {
     int rc, id = 12;
     mosquitto_lib_init();
@@ -96,22 +130,42 @@ int mqtt_client(const char *host, int port) {
     mosq = mosquitto_new("client", true, &id);
     mosquitto_connect_callback_set(mosq, on_connect);
     mosquitto_message_callback_set(mosq, on_message);
+    mosquitto_disconnect_callback_set(mosq, on_disconnect);
 
-    rc = mosquitto_connect(mosq, host, port, 10);
-
-    if (rc != 0) {
-        printf("Client could not connect to broker! Error Code : %d\n", rc);
+    while (g_running) {
+        rc = mosquitto_connect_async(mosq, host, port, 10);
+        if (rc == MOSQ_ERR_SUCCESS) break;
+        log_msg("Connect failed (%s), retrying in 2s...\n", mosquitto_strerror(rc));
+        sleep(2);
+    }
+    if (rc != MOSQ_ERR_SUCCESS) {
+        fprintf(stderr, "connect_async setup failed: %s\n", mosquitto_strerror(rc));
         mosquitto_destroy(mosq);
+        mosquitto_lib_cleanup();
         return -1;
     }
     g_mosq = mosq;
+    mosquitto_reconnect_delay_set(mosq, 1, 16, true);
     mosquitto_loop_start(mosq);
-    printf("We are now connected to the broker!\n");
-    printf("Press Enter to quit...\n");
-    getchar();
-    mosquitto_loop_stop(mosq, true);
+    if (install_signal_handlers() != 0) {
+        fprintf(stderr, "Failed to install signal handlers\n");
+        mosquitto_destroy(mosq);
+        mosquitto_lib_cleanup();
+        return -1;
+    }
+
+    while (g_running) {
+        struct timespec ts = { .tv_sec = 0, .tv_nsec = 200 * 1000 * 1000 }; // 200 ms
+        nanosleep(&ts, NULL);
+    }
+
+    log_msg("Shutting down...\n");
+
+    mosquitto_loop_stop(mosq, true);   // true = force; stops the background thread
     mosquitto_disconnect(mosq);
     mosquitto_destroy(mosq);
+    g_mosq = NULL;                     // so on_alert can't publish to a dead client
+    g_running = 0;                     // (already 0, but explicit)
     mosquitto_lib_cleanup();
     return 0;
 }
