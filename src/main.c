@@ -11,9 +11,9 @@
 #include <mosquitto.h>
 #include <cjson/cJSON.h>
 #include <getopt.h>
-#include "../include/telemetry.h"
 #include "../include/mqtt_client.h"
-#include "../include/log.h" 
+#include "../include/log.h"
+#include "../include/devices.h"
 
 static void usage(const char *prog) {
     fprintf(stderr,
@@ -66,6 +66,7 @@ int main( int argc, char * argv[] ) {
         return -1;
     }
     int rc = mqtt_client(host, port);
+    devices_print();
     log_close();
     if (rc == -1) {
         return -1;

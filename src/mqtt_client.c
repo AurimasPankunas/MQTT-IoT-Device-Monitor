@@ -19,6 +19,7 @@
 #include "../include/handler.h"
 #include "../include/log.h" 
 #include <signal.h>
+#include "../include/devices.h"
 
 #define MAX_ALERTS 3
 static struct mosquitto *g_mosq = NULL;
@@ -70,6 +71,7 @@ void on_message(struct mosquitto *mosq, void *obj, const struct mosquitto_messag
         return;
     }
     alert_code alerts[MAX_ALERTS];
+    devices_update(&local);
     telemetry_handler(&local, alerts, MAX_ALERTS);
 }
 
