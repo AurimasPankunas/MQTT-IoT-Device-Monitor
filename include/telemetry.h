@@ -3,6 +3,8 @@
 
 #include <time.h>
 
+struct mosquitto_message;
+
 typedef struct {
     char device_id[32];
     double temperature;

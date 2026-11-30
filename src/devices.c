@@ -1,33 +1,38 @@
-#include <fcntl.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <unistd.h>
-#include <mosquitto.h>
-#include <cjson/cJSON.h>
-#include "../include/telemetry.h"
-#include "../include/log.h" 
-#include "../include/devices.h"
-#include <stdbool.h>
-#include <string.h>
 #include <stddef.h>
+#include <string.h>
+#include <time.h>
+#include "../include/log.h"
+#include "../include/devices.h"
 
 static device_entry g_devices[MAX_DEVICES];
 static size_t       g_device_count = 0;
 
-int devices_update(const telemetry_t *t);
-void devices_print(void);
-
+/*
+ * devices_update - Store the latest telemetry for a device.
+ * t: parsed telemetry; its device_id selects the table slot.
+ * Returns 0 if an existing entry was updated, 1 if a new entry was added,
+ * -1 if t is NULL or the table is full (the update is dropped and logged).
+ *
+ * Lookup is by exact device_id string. Called only from on_message (the
+ * libmosquitto loop thread), so no locking is needed.
+ */
 int devices_update(const telemetry_t *t) {
     if (t == NULL) {
         return -1;
     }
 
-    /* 1. Existing device? Update in place. */
+    /*
+     * Two-pass update: first look for an existing ID, then find a free slot.
+     * A single pass could not distinguish "not found" from "found after a
+     * free slot", and scanning a 32-entry table twice is negligible.
+     *
+     * 1. Existing device? Update in place.
+     */
     for (size_t i = 0; i < MAX_DEVICES; i++) {
         if (g_devices[i].used &&
             strcmp(g_devices[i].latest.device_id, t->device_id) == 0) {
-            g_devices[i].latest = *t;   // struct copy is fine (fixed arrays)
+            /* Whole-struct assignment copies the fixed-size ID array too. */
+            g_devices[i].latest = *t;
             return 0;
         }
     }
@@ -42,11 +47,19 @@ int devices_update(const telemetry_t *t) {
         }
     }
 
+    /* No free slot: drop the message but make the loss visible in the log. */
+
     /* 3. Table full. Don't silently lose data. */
     log_msg("devices: table full, dropping %s\n", t->device_id);
     return -1;
 }
 
+/*
+ * devices_print - Log a summary of all known devices.
+ * Prints the device count followed by one line per used slot, showing the
+ * most recently stored values. Intended to be called at shutdown after the
+ * network loop has stopped, so the table is not being modified concurrently.
+ */
 void devices_print(void) {
     log_msg("Known devices: %zu\n", g_device_count);
 
@@ -56,6 +69,10 @@ void devices_print(void) {
         }
         const telemetry_t *d = &g_devices[i].latest;
 
+        /*
+         * localtime() returns a pointer to shared static storage and can
+         * fail for an out-of-range timestamp; fall back without a time.
+         */
         struct tm *tm = localtime(&d->timestamp);
         char ts[32];
 
