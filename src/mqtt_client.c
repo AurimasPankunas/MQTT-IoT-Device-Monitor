@@ -74,9 +74,10 @@ void on_connect(struct mosquitto *mosq, void *obj, int rc) {
 
     /*
      * Subscribing here (not once before the loop) means a reconnect after a
-     * broker restart also restores the subscription.
+     * broker restart also restores the subscription. QoS 1 asks the broker
+     * to deliver telemetry at least once (subject to the publisher's QoS).
      */
-    int sub_rc = mosquitto_subscribe(mosq, NULL, "iot/devices/+/telemetry", 0);
+    int sub_rc = mosquitto_subscribe(mosq, NULL, "iot/devices/+/telemetry", 1);
     if (sub_rc != MOSQ_ERR_SUCCESS) {
         fprintf(stderr, "Subscribe failed: %s\n", mosquitto_strerror(sub_rc));
     }
@@ -138,8 +139,9 @@ int on_alert(const cJSON *json_payload, char device_id[32]) {
         return -1;
     }
     /*
-     * QoS 0, retain false: alerts are live notifications, not retained state.
-     * The length cast is safe because MQTT payloads are far below INT_MAX.
+     * QoS 1, retain false: alerts are delivered at least once but are not
+     * retained state. The length cast is safe because MQTT payloads are far
+     * below INT_MAX.
      */
     int rc = mosquitto_publish(
         g_mosq,
@@ -147,7 +149,7 @@ int on_alert(const cJSON *json_payload, char device_id[32]) {
         topic,
         (int)strlen(payload),
         payload,
-        0,
+        1,
         false
     );
 

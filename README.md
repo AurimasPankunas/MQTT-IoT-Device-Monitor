@@ -213,7 +213,7 @@ Example of a captured alert message on `iot/devices/sensor_01/alert`:
   additional devices are dropped and a message is logged.
 - Alerts are generated each time a telemetry message exceeds a threshold, so an
   alert can repeat while the abnormal condition persists.
-- Alerts are published with MQTT QoS 0 and without the retain flag.
+- Alerts are published with MQTT QoS 1 and without the retain flag.
 - Alert thresholds are fixed at 30 °C, 80% humidity, and 20% battery.
 - No MQTT authentication or TLS is configured; the application assumes the
   default local Mosquitto broker.

@@ -13,8 +13,9 @@ static size_t       g_device_count = 0;
  * Returns 0 if an existing entry was updated, 1 if a new entry was added,
  * -1 if t is NULL or the table is full (the update is dropped and logged).
  *
- * Lookup is by exact device_id string. Called only from on_message (the
- * libmosquitto loop thread), so no locking is needed.
+ * Lookup is by exact device_id string. When an existing device is updated,
+ * the elapsed time since its previous message is logged. Called only from
+ * on_message (the libmosquitto loop thread), so no locking is needed.
  */
 int devices_update(const telemetry_t *t) {
     if (t == NULL) {
@@ -31,6 +32,18 @@ int devices_update(const telemetry_t *t) {
     for (size_t i = 0; i < MAX_DEVICES; i++) {
         if (g_devices[i].used &&
             strcmp(g_devices[i].latest.device_id, t->device_id) == 0) {
+            /*
+             * Report the gap between this message and the device's previous
+             * one. Negative deltas mean out-of-order timestamps, so only show
+             * non-negative elapsed times.
+             */
+            double elapsed = difftime(t->timestamp,
+                                      g_devices[i].latest.timestamp);
+            if (elapsed >= 0.0) {
+                log_msg("%s: %.0f s since last message\n",
+                        t->device_id, elapsed);
+            }
+
             /* Whole-struct assignment copies the fixed-size ID array too. */
             g_devices[i].latest = *t;
             return 0;
